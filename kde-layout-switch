@@ -1,0 +1,350 @@
+#!/bin/sh
+# KDE Layout Switch - switch native Plasma panel layouts (Plasma 6 only: 5.27 has no floating/fit/dodge panels).
+# Needs only: sh, dbus-send; the window runs as a Plasma widget in plasmawindowed (part of Plasma).
+set -eu
+
+APPLETSRC="${XDG_CONFIG_HOME:-$HOME/.config}/plasma-org.kde.plasma.desktop-appletsrc"   # read only, for --wallpaper
+BACKUP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/kde-layout-switch"
+PRESETS="modern-dock classic left-dock top-compact"
+APPLET="io.github.kdelayoutswitch"   # the window (plasmoid/ in the repo)
+
+have() { command -v "$1" >/dev/null 2>&1; }
+die() { echo "kde-layout-switch: $*" >&2; exit 1; }
+
+describe() {
+  case "$1" in
+    modern-dock) echo "Top bar and a dock at the bottom" ;;
+    classic)     echo "One panel at the bottom" ;;
+    left-dock)   echo "Top bar and a dock on the left" ;;
+    top-compact) echo "One slim panel at the top" ;;
+  esac
+}
+
+# Plasma JS helpers shared by all layouts (Plasma 6 scripting API).
+js_helpers() {
+cat <<'EOF'
+var created = [];  /* new panels, removed again if the script fails */
+/* Panel thickness. Plasma rounds icons DOWN to 16/22/32/48/64 (Kirigami roundedIconSize),
+   and an icon gets the thickness minus 8px (4px margins each side, Breeze). So a share
+   of the screen height, kept between min/max gridUnits, is snapped DOWN to a size from
+   `steps` (never below the first): every pixel of the panel goes to a full icon size.
+   The classic panel uses KDE's own default (46 = 2*ceil(2.5 gridUnits / 2)) and stays
+   below 52px, where the system tray switches to two rows of tiny icons.
+     size = [share, min gridUnits, max gridUnits, steps]   768p  1080p  1440p+  icon */
+/* top bars: 26px still gives 22px icons, because Plasma shrinks the widget margins on a
+   thin panel to (thickness - 22) / 2 = 2px (containments/panel: spacingAtMinSize) */
+var BAR = [0.030, 1.4, 2.2, [26]];         /* top bars       26    26     26     22 */
+var SLIM = [0.032, 1.6, 2.3, [30, 40]];    /* compact        30    30     40     22/32 */
+var PANEL = [0.044, 2.2, 2.75, [40, 46]];  /* classic        40    46     46     32 */
+var DOCK = [0.052, 2.2, 3.2, [40, 56]];    /* docks          40    56     56     32/48 */
+function screenOf(p) { return screenGeometry(p.screen >= 0 ? p.screen : 0); }
+function thickness(p, size) {
+  var v = Math.min(Math.max(screenOf(p).height * size[0], gridUnit * size[1]), gridUnit * size[2]);
+  var steps = size[3], t = steps[0];
+  for (var i = 0; i < steps.length; i++) if (steps[i] <= v) t = steps[i];
+  return t;
+}
+function mk(loc, size, floating, hiding, fit) {
+  var p = new Panel;
+  created.push(p);
+  p.location = loc; p.alignment = "center"; p.height = thickness(p, size);
+  p.hiding = hiding; p.floating = floating; p.opacity = "adaptive";
+  p.lengthMode = fit ? "fit" : "fill";
+  return p;
+}
+/* like KDE's default panel: on screens wider than 21:9 keep a full-width panel at
+   21:9, centered. Plasma ignores min/max length in "fill" mode, so use "custom". */
+function limitWidth(p) {
+  var g = screenOf(p), max = Math.ceil(g.height * 21 / 9);
+  if (g.width <= max) return;
+  p.lengthMode = "custom"; p.alignment = "center"; p.offset = 0;
+  p.maximumLength = max; p.minimumLength = max;
+}
+/* add a widget only if this Plasma has it; never abort the whole layout.
+   Plasma puts only 4px between widgets; a tiny fixed spacer between two widgets gives
+   them some air: 4 + 2 + 4 = 10px. Not next to spacers or the invisible margins
+   separator, so a group between two flexible spacers stays exactly centered. */
+var GAP = 2, NO_GAP = ["org.kde.plasma.panelspacer", "org.kde.plasma.marginsseparator"];
+var lastAdded = {};   /* panel id -> type of the last widget added */
+function add(p, name) {
+  if (knownWidgetTypes.indexOf(name) < 0) return null;
+  var prev = lastAdded[p.id];
+  if (prev && NO_GAP.indexOf(prev) < 0 && NO_GAP.indexOf(name) < 0)
+    set(p.addWidget("org.kde.plasma.panelspacer"), "General", { expanding: false, length: GAP });
+  lastAdded[p.id] = name;
+  return p.addWidget(name);
+}
+function set(w, group, values) {
+  if (!w) return w;
+  w.currentConfigGroup = [group];
+  for (var k in values) w.writeConfig(k, values[k]);
+  return w;
+}
+/* Launcher icon "start-here": the distribution's logo (fedora-logos installs it), as
+   Fedora's own kde-settings sets for Kickoff/Kicker/Dashboard. It fills its square;
+   Breeze's start-here-kde-symbolic covers only ~12% of it and looks tiny in a 30px bar.
+   Without a start-here icon the launcher falls back to the KDE symbol by itself. */
+var LAUNCHER_ICON = { icon: "start-here" };
+function launcher(p) { return set(add(p, "org.kde.plasma.kickoff"), "General", LAUNCHER_ICON); }
+function appmenu(p) { return add(p, "org.kde.plasma.appmenu"); }
+function sep(p) { return add(p, "org.kde.plasma.marginsseparator"); }
+/* input method widget, for the same languages as KDE's default panel */
+function inputMethod(p) {
+  var langs = ["as", "bn", "bo", "brx", "doi", "gu", "hi", "ja", "kn", "ko", "kok", "ks", "lep", "mai",
+               "ml", "mni", "mr", "ne", "or", "pa", "sa", "sat", "sd", "si", "ta", "te", "th", "ur",
+               "vi", "zh_CN", "zh_TW"];
+  return langs.indexOf(languageId) < 0 ? null : add(p, "org.kde.plasma.kimpanel");
+}
+/* withoutBell: the bell sits next to the clock instead, so take it out of the
+   tray (knownItems keeps the tray from adding it back; extraItems = shown plugins) */
+function tray(p, withoutBell) {
+  inputMethod(p);
+  var t = add(p, "org.kde.plasma.systemtray");
+  if (!t || !withoutBell) return t;
+  var BELL = "org.kde.plasma.notifications";
+  function list(v) { return Array.isArray(v) ? v : String(v || "").split(",").filter(Boolean); }
+  t.currentConfigGroup = ["General"];
+  var known = list(t.readConfig("knownItems", []));
+  if (known.indexOf(BELL) < 0) known.push(BELL);
+  t.writeConfig("knownItems", known);
+  t.writeConfig("extraItems", list(t.readConfig("extraItems", [])).filter(function (x) { return x !== BELL; }));
+  return t;
+}
+function bell(p) { return add(p, "org.kde.plasma.notifications"); }
+function trash(p) { return add(p, "org.kde.plasma.trash"); }
+function desktopBtn(p) { return add(p, "org.kde.plasma.showdesktop"); }
+/* one button that opens the logout screen: log out, restart, shut down
+   (lock_logout with only "Show logout screen", data.js: requestLogoutPrompt) */
+function session(p) {
+  return set(add(p, "org.kde.plasma.lock_logout"), "General",
+             { show_lockScreen: false, show_requestLogoutScreen: true });
+}
+function spacer(p) { return set(add(p, "org.kde.plasma.panelspacer"), "General", { expanding: true }); }
+/* clock with date. short: "Tue 8 Dec  10:30" on one line (top bars);
+   otherwise the locale's short date below the time (classic, like Windows).
+   dateDisplayFormat: 1 = beside the time, 2 = below (digital-clock main.xml) */
+function clock(p, short) {
+  var c = add(p, "org.kde.plasma.digitalclock");
+  return set(c, "Appearance", short
+    ? { showDate: true, dateFormat: "custom", customDateFormat: "ddd d MMM", dateDisplayFormat: 1 }
+    : { showDate: true, dateDisplayFormat: 2 });
+}
+/* dock: hovering an app also highlights its windows */
+function tasks(p, fill, launchers, dock) {
+  return set(add(p, "org.kde.plasma.icontasks"), "General",
+             { fill: fill, launchers: launchers, highlightWindows: !!dock });
+}
+/* fullscreen app launcher (Application Dashboard, from kdeplasma-addons), following
+   your theme (it is forced dark by default); falls back to the normal launcher */
+function dashboard(p) {
+  return set(add(p, "org.kde.plasma.kickerdash"), "General", { forceDarkMode: false, icon: "start-here" }) || launcher(p);
+}
+/* top bar (Modern, Side dock), like GNOME's: [launcher] [app menu] | clock + bell in
+   the middle of the screen | tray, logout screen button. Two flexible spacers: Plasma
+   sizes them so the middle group is centered on the panel (panelspacer: optimalSize),
+   and the bar spans the full screen width ("fill"), so it is centered on the screen.
+   KWin places full-width panels first, so a side dock fits right below it. */
+function topbar(withLauncher, withMenu) {
+  var t = mk("top", BAR, false, "none", false);
+  if (withLauncher) launcher(t);
+  if (withMenu) appmenu(t);
+  spacer(t); clock(t, true); bell(t); spacer(t); tray(t, true); session(t);
+  return t;
+}
+var APPS = ["preferred://browser", "preferred://filemanager",
+            "applications:org.kde.konsole.desktop", "applications:systemsettings.desktop"];
+try {
+EOF
+}
+
+# Only after everything above worked: remove EVERY panel that is not one of the
+# new ones (leftovers of older runs too). On any error the new (half built)
+# panels are removed instead, the old ones stay, and the error is thrown again
+# so Plasma answers with a D-Bus error (evaluateScript returns only print() text).
+js_finish() {
+cat <<'EOF'
+var mine = {};
+for (var k = 0; k < created.length; k++) mine[created[k].id] = true;
+var all = panels();
+for (var i = 0; i < all.length; i++) if (!mine[all[i].id]) all[i].remove();
+} catch (e) {
+  for (var j = 0; j < created.length; j++) created[j].remove();
+  throw e;
+}
+EOF
+}
+
+js_layout() {
+  [ -n "$(describe "$1")" ] || die "unknown layout '$1' (try --list)"
+  js_helpers
+  case "$1" in
+    modern-dock) cat <<'EOF'
+/* like GNOME 51: top bar with the launcher on the left (GNOME: Activities), the clock
+   and the bell centered, status on the right; no app menu (GNOME has none) */
+topbar(true, false);
+/* floating dock like GNOME's dash: pinned apps + running windows and trash, all the same
+   icon size (no margins separator: it would give the trash thicker margins, a smaller
+   icon). Apps open from the launcher in the top bar only. Always visible; it moves away
+   from windows only on short screens. */
+var dock = mk("bottom", DOCK, true, "none", true);
+if (screenOf(dock).height < 900) dock.hiding = "dodgewindows";
+tasks(dock, false, APPS, true); trash(dock);
+EOF
+    ;;
+    classic) cat <<'EOF'
+var b = mk("bottom", PANEL, false, "none", false);
+limitWidth(b);
+launcher(b); tasks(b, true, APPS); sep(b);
+tray(b); clock(b, false); desktopBtn(b);
+EOF
+    ;;
+    left-dock) cat <<'EOF'
+/* like Ubuntu: full-width top bar, and right below it a dock on the left, always
+   visible, fullscreen launcher first, trash at the bottom. KWin places full-width
+   panels first (layershellv1integration.cpp: weightForWindow), so the dock starts
+   exactly under the top bar: they meet in the corner, at any resolution. */
+/* like Ubuntu 26.04: dock and top bar opaque, in the same color */
+var top = topbar(false, true);
+var l = mk("left", DOCK, false, "none", false);
+top.opacity = "opaque"; l.opacity = "opaque";
+dashboard(l); tasks(l, true, APPS, true); trash(l);
+EOF
+    ;;
+    top-compact) cat <<'EOF'
+var t = mk("top", SLIM, false, "none", false);
+limitWidth(t);
+launcher(t); tasks(t, true, []); sep(t);
+tray(t); clock(t, true); session(t);
+EOF
+    ;;
+  esac
+  js_finish
+}
+
+# Run a Plasma script. --print-reply makes dbus-send wait and fail if the script throws.
+# On failure the undo snapshot just taken ($snap) is dropped: it equals the current panels.
+# Only after a change worked are old snapshots pruned (5 newest kept).
+eval_js() {
+  err="$(dbus-send --session --print-reply --dest=org.kde.plasmashell --type=method_call \
+    /PlasmaShell org.kde.PlasmaShell.evaluateScript "string:$1" 2>&1 >/dev/null)" || {
+    [ -z "${snap:-}" ] || rm -f "$snap"
+    die "Plasma could not change the panels (nothing changed): ${err#*Failed: }"
+  }
+  ls -1t "$BACKUP_DIR"/layout.*.js 2>/dev/null | tail -n +6 | while read -r f; do rm -f "$f"; done
+}
+
+# Plasma's own snapshot of the panels as a script (PlasmaShell.dumpCurrentLayoutJS).
+# dbus-send prints the bytes as hex ("array of bytes [ 76 61 ... ]"); awk turns them back.
+dump() {
+  dbus-send --session --print-reply --dest=org.kde.plasmashell --type=method_call \
+    /PlasmaShell org.kde.PlasmaShell.dumpCurrentLayoutJS 2>/dev/null |
+    LC_ALL=C awk 'BEGIN { h = "0123456789abcdef" }
+      /array of bytes \[/ { on = 1; next }  on && /^ *\]/ { on = 0 }
+      on { for (i = 1; i <= NF; i++)
+             printf "%c", (index(h, substr($i, 1, 1)) - 1) * 16 + index(h, substr($i, 2, 1)) - 1 }'
+}
+
+# Save the current panels to $1 (written to a temp file first, so never half a file;
+# one temp file per process, so the window's --save-original and an Apply never mix).
+# shortcut: restores pass the snapshot as one argument (Linux caps it at 128 KiB), so a huge
+# snapshot only warns; if users hit it, strip "desktops" from the dump before sending.
+snapshot() {
+  mkdir -p "$BACKUP_DIR" || return 1
+  tmp="$1.$$.tmp"
+  dump > "$tmp" && grep -q 'loadSerializedLayout' "$tmp" && mv "$tmp" "$1" || { rm -f "$tmp"; return 1; }
+  [ "$(wc -c < "$1")" -le 126000 ] ||
+    echo "kde-layout-switch: warning: $1 is over 126 KB; Plasma may be unable to restore it" >&2
+}
+
+# Your own panels, saved once (the window does it when it opens, apply before changing anything).
+save_original() {
+  [ -f "$BACKUP_DIR/original.js" ] && return 0
+  snapshot "$BACKUP_DIR/original.js" || die "could not save your current panels"
+  echo "Your own panels were saved. Restore brings them back."
+}
+
+# Before every change: keep the current panels, so --restore can undo it.
+backup() {
+  save_original
+  snap="$BACKUP_DIR/layout.$(date +%Y%m%d-%H%M%S).$$.js"
+  snapshot "$snap" || die "could not save your current panels"
+}
+
+# Rebuild panels from a snapshot, live: no plasmashell restart, so no app is closed.
+# Desktops are left out (wallpaper and desktop widgets stay). Old panels go only after
+# the new ones were built; if loading fails, the new ones are removed instead.
+# shortcut: sed drops every line with the load call, so a panel widget whose saved text holds it
+# makes the restore fail (safely, nothing changes); anchor it once Plasma's exact line is checked.
+restore_js() {
+  eval_js "$(sed '/plasma.loadSerializedLayout(layout)/d' "$1")
+layout.desktops = [];
+var before = panels(), old = {};
+for (var i = 0; i < before.length; i++) old[before[i].id] = true;
+try {
+  plasma.loadSerializedLayout(layout);
+} catch (e) {
+  var now = panels();
+  for (var j = 0; j < now.length; j++) if (!old[now[j].id]) now[j].remove();
+  throw e;
+}
+for (var k = 0; k < before.length; k++) before[k].remove();"
+}
+
+need_plasma() {
+  have dbus-send || die "dbus-send not found"
+  dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+    org.freedesktop.DBus.NameHasOwner string:org.kde.plasmashell 2>/dev/null | grep -q 'boolean true' ||
+    die "Plasma is not running"
+}
+
+apply() {
+  script="$(js_layout "$1")" || exit 1   # unknown name: js_layout already said so
+  need_plasma
+  backup
+  eval_js "$script"
+  printf '%s\n' "$1" > "$BACKUP_DIR/current"   # shown as "Current" in the window
+  echo "Applied layout: $1"
+}
+
+# restore [original]: undo the last change, or bring back your own panels.
+restore() {
+  [ -z "${1:-}" ] || [ "$1" = original ] || die "unknown restore target '$1' (use: original)"
+  need_plasma
+  if [ "${1:-}" = original ]; then src="$BACKUP_DIR/original.js"
+  else src="$(ls -1t "$BACKUP_DIR"/layout.*.js 2>/dev/null | head -n 1 || true)"; fi
+  [ -f "$src" ] || die "no saved panels found"
+  backup   # so this restore can be undone too
+  restore_js "$src"
+  rm -f "$BACKUP_DIR/current"
+  echo "Restored $src"
+}
+
+# The desktop's wallpaper image (for the previews): the first [..][Wallpaper][org.kde.image]
+# [General] Image= in appletsrc. A wallpaper package (folder) gives its first image.
+# Prints nothing when unknown (default wallpaper never changed, or another plugin).
+wallpaper() {
+  img="$(awk '/^\[Containments\]\[[0-9]+\]\[Wallpaper\]\[org\.kde\.image\]\[General\]$/ { on = 1; next }
+              /^\[/ { on = 0 }  on && /^Image=/ { sub(/^Image=/, ""); print; exit }' "$APPLETSRC" 2>/dev/null)"
+  img="${img#file://}"; img="${img%/}"
+  [ ! -d "$img" ] || img="$(ls -1 "$img"/contents/images/* 2>/dev/null | head -n 1)"
+  [ -z "$img" ] || [ ! -f "$img" ] || printf '%s\n' "$img"
+}
+
+gui() {
+  have plasmawindowed || die "plasmawindowed not found (it is part of Plasma 6); use the CLI (--help)"
+  [ -d "${XDG_DATA_HOME:-$HOME/.local/share}/plasma/plasmoids/$APPLET" ] || die "run ./install.sh first"
+  exec plasmawindowed "$APPLET"
+}
+
+case "${1:-}" in
+  "")         gui ;;
+  --list|-l)  for p in $PRESETS; do printf '%-12s %s\n' "$p" "$(describe "$p")"; done ;;
+  --restore)  restore "${2:-}" ;;
+  --save-original) save_original ;;
+  --current)  cat "$BACKUP_DIR/current" 2>/dev/null || true ;;
+  --wallpaper) wallpaper ;;
+  --dry-run)  js_layout "${2:?layout name required}" ;;
+  --help|-h)  echo "Usage: kde-layout-switch [LAYOUT | --list | --restore [original] | --save-original | --dry-run LAYOUT]" ;;
+  -*)         die "unknown option '$1'" ;;
+  *)          apply "$1" ;;
+esac
