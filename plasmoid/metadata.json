@@ -5,8 +5,9 @@
         "Name": "Panel Layout",
         "Description": "Try native Plasma panel layouts and go back to your own",
         "Icon": "kde-layout-switch",
-        "Version": "0.1.0",
+        "Version": "0.2.0",
         "License": "GPL-2.0-or-later"
     },
+    "NoDisplay": true,
     "X-Plasma-API-Minimum-Version": "6.0"
 }

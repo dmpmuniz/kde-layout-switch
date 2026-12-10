@@ -5,6 +5,7 @@ set -eu
 
 APPLETSRC="${XDG_CONFIG_HOME:-$HOME/.config}/plasma-org.kde.plasma.desktop-appletsrc"   # read only, for --wallpaper
 BACKUP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/kde-layout-switch"
+LAYOUTS="$BACKUP_DIR/layouts"   # imported layout files (the window's Import button)
 PRESETS="modern-dock classic left-dock top-compact"
 APPLET="io.github.kdelayoutswitch"   # the window (plasmoid/ in the repo)
 
@@ -167,6 +168,7 @@ var mine = {};
 for (var k = 0; k < created.length; k++) mine[created[k].id] = true;
 var all = panels();
 for (var i = 0; i < all.length; i++) if (!mine[all[i].id]) all[i].remove();
+forgetDesktop();
 } catch (e) {
   for (var j = 0; j < created.length; j++) created[j].remove();
   throw e;
@@ -174,9 +176,300 @@ for (var i = 0; i < all.length; i++) if (!mine[all[i].id]) all[i].remove();
 EOF
 }
 
+# Shareable layout files: plain data (JSON), never code; the file is sent as hex and
+# read with JSON.parse inside Plasma, so no text from it can become script.
+# MODE: "export" (only apps every system can have), "check" (the file only) or "apply"
+# (only apps installed here). Shared by Export, Import and applying an imported layout.
+js_data() {
+printf 'var MODE = "%s";\n' "$1"
+cat <<'EOF'
+/* The only settings copied, per widget (from each widget's main.xml). Anything else stays
+   home: time zones, places, paths, sensors, notes, favorites. b yes/no, i number,
+   s short text, apps pinned apps, app one app (.desktop id), kde org.kde.* ids */
+var TASKS = { General: { showOnlyCurrentScreen: "b", showOnlyCurrentDesktop: "b", showOnlyCurrentActivity: "b",
+  showOnlyMinimized: "b", unhideOnAttention: "b", groupingStrategy: "i", groupedTaskVisualization: "i",
+  groupPopups: "b", onlyGroupWhenFull: "b", sortingStrategy: "i", separateLaunchers: "b", hideLauncherOnStart: "b",
+  maxStripes: "i", forceStripes: "b", showToolTips: "b", taskMaxWidth: "i", wheelEnabled: "i",
+  wheelSkipMinimized: "b", highlightWindows: "b", launchers: "apps", middleClickAction: "i",
+  indicateAudioStreams: "b", interactiveMute: "b", tooltipControls: "b", fill: "b", taskHoverEffect: "b",
+  maxTextLines: "i", minimizeActiveTaskOnClick: "b", reverseMode: "b", iconSpacing: "i" } };
+var MENU = { General: { icon: "s", appNameFormat: "i", alphaSort: "b", showRecentApps: "b",
+  showIconsRootLevel: "b", alignResultsToBottom: "b", forceDarkMode: "b", favoritesColumns: "i", limitDepth: "b" } };
+var SAFE = {
+  "org.kde.plasma.kickoff": { General: { icon: "s", appNameFormat: "i", primaryActions: "i",
+    paneSwap: "b", favoritesDisplay: "i", applicationsDisplay: "i", alphaSort: "b", showActionButtonCaptions: "b",
+    compactMode: "b", switchCategoryOnHover: "b", highlightNewlyInstalledApps: "b" } },
+  "org.kde.plasma.kicker": MENU, "org.kde.plasma.kickerdash": MENU,
+  "org.kde.plasma.icontasks": TASKS, "org.kde.plasma.taskmanager": TASKS,
+  "org.kde.plasma.digitalclock": { Appearance: { showLocalTimezone: "b", showSeconds: "i", showDate: "b",
+    dateFormat: "s", customDateFormat: "s", autoFontAndSize: "b", fontFamily: "s", boldText: "b", italicText: "b",
+    fontWeight: "i", fontStyleName: "s", fontSize: "i", displayTimezoneFormat: "i", showWeekNumbers: "b",
+    use24hFormat: "i", firstDayOfWeek: "i", dateDisplayFormat: "i" } },
+  "org.kde.plasma.analogclock": { General: { showSecondHand: "b", showTimezoneString: "b" } },
+  "org.kde.plasma.systemtray": { General: { extraItems: "kde", hiddenItems: "kde", shownItems: "kde",
+    knownItems: "kde", showAllItems: "b", scaleIconsToFit: "b", iconSize: "i", iconSpacing: "i" } },
+  "org.kde.plasma.panelspacer": { General: { expanding: "b", length: "i" } },
+  "org.kde.plasma.icon": { General: { url: "app" } },
+  "org.kde.plasma.lock_logout": { General: { show_requestShutDown: "b", show_requestReboot: "b",
+    show_requestLogout: "b", show_requestLogoutScreen: "b", show_lockScreen: "b", show_switchUser: "b",
+    show_suspendToDisk: "b", show_suspendToRam: "b" } },
+  "org.kde.plasma.showdesktop": { General: { icon: "s" } },
+  "org.kde.plasma.appmenu": { Appearance: { compactView: "b" } }
+};
+var FORMAT = "kde-layout-switch/1", DESKTOP_ID = /^[\w.-]{1,80}\.desktop$/, skipped = [];
+var HOME = String(userDataPath()), USER = HOME.split("/").pop();
+function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+function list(v) { return (Array.isArray(v) ? v : String(v || "").split(",")).map(String).filter(Boolean); }
+/* an app by its .desktop id: exported only if it is not your own (in your home, except
+   Flatpak's), applied only if installed here */
+function appOk(id) {
+  if (MODE === "check") return true;
+  var path = applicationPath(id);
+  path = typeof path === "string" ? path : "";
+  if (MODE === "apply") return path !== "";
+  return path !== "" && (path.indexOf(HOME + "/") !== 0 || path.indexOf("/flatpak/exports/") >= 0);
+}
+function app(x) { return x.indexOf("applications:") === 0 && DESKTOP_ID.test(x.slice(13)) && appOk(x.slice(13)); }
+function value(type, v) {
+  if (type !== "apps" && type !== "kde" && (v === null || typeof v === "object")) return undefined;
+  switch (type) {
+  case "b": return v === true || v === "true" ? true : v === false || v === "false" ? false : undefined;
+  case "i": v = Number(v); return isFinite(v) && Math.abs(v) < 100000 ? Math.round(v) : undefined;
+  case "s": v = String(v);   /* no paths, links, mail or your user name (dd/MM/yyyy is fine) */
+    return v.length <= 64 && !/^[\/~]|:\/\/|[\\@]/.test(v) && (USER.length < 3 || v.indexOf(USER) < 0) ? v : undefined;
+  case "kde": return list(v).filter(function (x) { return /^org\.kde\.[\w.]{1,80}$/.test(x); });
+  case "apps": return list(v).filter(function (x) { return /^preferred:\/\/\w{1,30}$/.test(x) || app(x); });
+  case "app": v = String(v); return app(v) ? v : undefined;
+  }
+}
+function cleanWidget(w) {
+  if (!w || typeof w.plugin !== "string" || !/^[\w.-]{1,100}$/.test(w.plugin)) return null;
+  var spec = own(SAFE, w.plugin) ? SAFE[w.plugin] : {}, out = { plugin: w.plugin }, cfg = {}, any = false;
+  for (var g in spec) for (var k in spec[g]) {
+    var raw = w.config && w.config[g] && typeof w.config[g] === "object" ? w.config[g][k] : undefined;
+    if (raw === undefined) continue;
+    var v = value(spec[g][k], raw);
+    if (v === undefined && spec[g][k] === "app") {   /* an app icon without its app: no widget */
+      if (MODE === "apply") skipped.push(DESKTOP_ID.test(String(raw).slice(13)) ? String(raw).slice(13) : "app");
+      return null;
+    }
+    if (v !== undefined) { (cfg[g] = cfg[g] || {})[k] = v; any = true; }
+  }
+  if (any) out.config = cfg;
+  return out;
+}
+function share(v) { v = Number(v); return isFinite(v) ? Math.round(Math.min(Math.max(v, 0), 1) * 1000) / 1000 : 0; }
+function screenNo(v) { v = Number(v); return isFinite(v) ? Math.min(Math.max(Math.round(v), 0), 15) : 0; }
+/* custom width (a panel you dragged to its own length): length, minLength and offset as
+   shares of the screen edge, so it keeps its proportions on any screen */
+function cleanPanel(p) {
+  function pick(v, ok, def) { return ok.indexOf(v) >= 0 ? v : def; }
+  if (!p || ["top", "bottom", "left", "right"].indexOf(p.location) < 0) return null;
+  var h = Number(p.height);
+  var c = { screen: screenNo(p.screen), location: p.location, height: isFinite(h) ? Math.min(Math.max(Math.round(h), 16), 128) : 44,
+    floating: p.floating === true, floatingApplets: p.floatingApplets === true,
+    hiding: pick(p.hiding, ["none", "autohide", "dodgewindows", "windowsgobelow"], "none"),
+    lengthMode: pick(p.lengthMode, ["fill", "fit", "custom"], "fill"), alignment: pick(p.alignment, ["left", "center", "right"], "center"),
+    opacity: pick(p.opacity, ["adaptive", "opaque", "translucent"], "adaptive"),
+    widgets: (Array.isArray(p.widgets) ? p.widgets.slice(0, 80) : []).map(cleanWidget).filter(Boolean) };
+  if (c.lengthMode === "custom") {
+    c.length = Math.max(share(p.length), 0.05);
+    c.minLength = p.minLength === undefined ? c.length : Math.min(share(p.minLength), c.length);
+    c.offset = share(p.offset);
+  }
+  return c;
+}
+/* a desktop widget: x, y = place as a share of the free space (0 = left/top edge, 1 = right/
+   bottom edge, so a widget on the right edge stays there on any screen), w, h = size in px */
+function cleanDesk(w) {
+  function px(v) { v = Number(v); return isFinite(v) ? Math.min(Math.max(Math.round(v), 16), 4000) : 200; }
+  var c = w && cleanWidget(w);
+  if (c) { c.screen = screenNo(w.screen); c.x = share(w.x); c.y = share(w.y); c.w = px(w.w); c.h = px(w.h); }
+  return c;
+}
+/* the system tray keeps its own settings (shown and hidden icons) in an inner container */
+function settingsOf(w) {
+  if (w.type !== "org.kde.plasma.systemtray") return w;
+  w.currentConfigGroup = [];
+  var id = Number(w.readConfig("SystrayContainmentId", 0)), inner = id > 0 ? desktopById(id) : null;
+  return inner && typeof inner.readConfig === "function" ? inner : w;
+}
+var SCREENS = screenCount > 0 ? screenCount : 1;
+function edgeOf(location, g) { return location === "top" || location === "bottom" ? g.width : g.height; }
+function clean(d) {
+  if (!d || d.format !== FORMAT || !Array.isArray(d.panels)) throw new Error("this is not a layout file");
+  var panels = d.panels.slice(0, 8).map(cleanPanel).filter(Boolean);
+  if (!panels.length) throw new Error("no panels");
+  return { format: FORMAT, panels: panels,
+    desktop: (Array.isArray(d.desktop) ? d.desktop.slice(0, 40) : []).map(cleanDesk).filter(Boolean) };
+}
+/* UTF-8 text <-> hex: print() answers travel through dbus-send unescaped, hex is always safe */
+function toHex(s) {
+  var e = encodeURIComponent(s), h = "";
+  for (var i = 0; i < e.length; i++) {
+    if (e.charAt(i) === "%") { h += e.substr(i + 1, 2).toLowerCase(); i += 2; }
+    else h += ("0" + e.charCodeAt(i).toString(16)).slice(-2);
+  }
+  return h;
+}
+function load(hex) {
+  var d;
+  try { d = JSON.parse(decodeURIComponent(hex.replace(/(..)/g, "%$1"))); }
+  catch (e) { throw new Error("this is not a layout file"); }
+  return clean(d);
+}
+EOF
+}
+
+# Export: your panels on every screen, widgets in their order in the panel (Widget.index =
+# place in the panel's AppletOrder), and each screen's desktop widgets (Widget.geometry:
+# place on the screen), only the SAFE settings.
+# Prints the file as hex.
+js_export() {
+js_data export
+cat <<'EOF'
+var DEF = { b: false, i: 0, s: "", apps: [], app: "", kde: [] };
+function readWidget(widget) {
+  var spec = own(SAFE, widget.type) ? SAFE[widget.type] : {}, cfg = {}, w = settingsOf(widget);
+  w.currentConfigGroup = [];
+  var groups = w.configGroups;
+  for (var i = 0; i < groups.length; i++) {
+    if (groups[i] === "ConfigDialog") continue;   /* the settings window's size */
+    var g = groups[i];
+    w.currentConfigGroup = [g];
+    var keys = w.configKeys;
+    for (var j = 0; j < keys.length; j++) {
+      var k = keys[j], t = own(spec, g) && own(spec[g], k) ? spec[g][k] : "";
+      if (!t) continue;
+      var v = w.readConfig(k, DEF[t]);
+      if (t === "app") { var m = /(?:^applications:|\/)([\w.-]+\.desktop)$/.exec(String(v)); v = m ? "applications:" + m[1] : ""; }
+      (cfg[g] = cfg[g] || {})[k] = v;
+    }
+  }
+  return { plugin: widget.type, config: cfg };
+}
+var out = { format: FORMAT, panels: [] }, all = panels();
+for (var i = 0; i < all.length; i++) {
+  var p = all[i], ws = p.widgets(), order = [], sc = p.screen;
+  if (sc < 0) continue;   /* kept for a screen not connected now */
+  var edge = edgeOf(p.location, screenGeometry(sc)) || 1;
+  for (var j = 0; j < ws.length; j++) order.push({ w: ws[j], at: ws[j].index < 0 ? 1000 + j : ws[j].index });
+  order.sort(function (a, b) { return a.at - b.at; });
+  out.panels.push({ screen: sc, location: p.location, height: p.height, floating: p.floating,
+    floatingApplets: p.floatingApplets, hiding: p.hiding, lengthMode: p.lengthMode, alignment: p.alignment,
+    opacity: p.opacity, length: p.maximumLength / edge, minLength: p.minimumLength / edge, offset: p.offset / edge,
+    widgets: order.map(function (x) { return readWidget(x.w); }) });
+}
+out.desktop = [];
+for (var n = 0; n < SCREENS; n++) {
+  var desk = desktopForScreen(n), screen = screenGeometry(n);
+  var dws = desk && desk.widgets ? desk.widgets() : [];
+  for (var k = 0; k < dws.length; k++) {
+    var geo = dws[k].geometry, r;
+    if (!geo || !(geo.width > 0)) continue;   /* not shown: no place to keep */
+    r = readWidget(dws[k]);
+    r.screen = n;
+    r.x = screen.width > geo.width ? geo.x / (screen.width - geo.width) : 0;
+    r.y = screen.height > geo.height ? geo.y / (screen.height - geo.height) : 0;
+    r.w = geo.width; r.h = geo.height;
+    out.desktop.push(r);
+  }
+}
+print("KLS[" + toHex(JSON.stringify(clean(out), null, 2) + "\n") + "]KLS");
+EOF
+}
+
+# Import: only reads and cleans the file (nothing changes); Plasma sends it back cleaned.
+js_check() {
+cat <<'EOF'
+print("KLS[" + toHex(JSON.stringify(load(DATA)) + "\n") + "]KLS");
+EOF
+}
+
+# Apply an imported layout: the file's panels, its widgets in the file's order (spacers
+# included, so addWidget and not add(), which would add its own gaps), then its desktop
+# widgets, added next to yours (never in place of them). Screen by screen: with fewer screens
+# here only the first ones are used, with more the file's last screen is used again.
+# Widgets or apps not installed here are skipped.
+# Prints "<skipped>|<desktop widgets added, as desktop:widget:type>".
+js_import() {
+cat <<'EOF'
+function setUp(widget, w) {
+  var x = settingsOf(widget);
+  for (var g in w.config) for (var k in w.config[g]) {
+    var v = w.config[g][k];
+    if (SAFE[w.plugin][g][k] === "app") v = "file://" + applicationPath(v.slice(13));
+    x.currentConfigGroup = [g];
+    x.writeConfig(k, v);
+  }
+}
+function makePanel(d, screen, g) {
+  var p = new Panel;
+  created.push(p);
+  if (screen > 0) p.screen = screen;
+  p.location = d.location; p.height = d.height; p.hiding = d.hiding; p.floating = d.floating;
+  p.alignment = d.alignment; p.opacity = d.opacity; p.lengthMode = d.lengthMode;
+  if (d.lengthMode === "custom") {   /* same order as limitWidth() */
+    var edge = edgeOf(d.location, g);
+    p.offset = Math.round(d.offset * edge);
+    p.maximumLength = Math.round(d.length * edge); p.minimumLength = Math.round(d.minLength * edge);
+  }
+  if (d.floatingApplets && "floatingApplets" in p) p.floatingApplets = true;   /* Plasma 6.4+ */
+  d.widgets.forEach(function (w) {
+    if (knownWidgetTypes.indexOf(w.plugin) < 0) { skipped.push(w.plugin); return; }
+    setUp(p.addWidget(w.plugin), w);
+  });
+}
+function placeOnDesktop(w, desk, g) {
+  if (!desk || !desk.addWidget || knownWidgetTypes.indexOf(w.plugin) < 0) { skipped.push(w.plugin); return; }
+  var wd = Math.min(w.w, g.width), ht = Math.min(w.h, g.height);
+  var x = desk.addWidget(w.plugin, Math.round(w.x * (g.width - wd)), Math.round(w.y * (g.height - ht)), wd, ht);
+  if (!x || typeof x.id !== "number") { skipped.push(w.plugin); return; }   /* addWidget gives an Error */
+  created.push(x);   /* removed again if anything fails */
+  placed.push(desk.id + ":" + x.id + ":" + w.plugin);
+  setUp(x, w);
+}
+var data = load(DATA), placed = [], from = [];
+data.panels.concat(data.desktop).forEach(function (x) { if (from.indexOf(x.screen) < 0) from.push(x.screen); });
+from.sort(function (a, b) { return a - b; });
+for (var t = 0; t < SCREENS; t++) {
+  var fs = from[Math.min(t, from.length - 1)], g = screenGeometry(t), desk = desktopForScreen(t);
+  data.panels.forEach(function (d) { if (d.screen === fs) makePanel(d, t, g); });
+  data.desktop.forEach(function (w) { if (w.screen === fs) placeOnDesktop(w, desk, g); });
+}
+skipped = skipped.filter(function (x, i) { return skipped.indexOf(x) === i; });   /* once, also when a screen repeats */
+print("KLS[" + skipped.join(" ") + "|" + placed.join(" ") + "]KLS");
+EOF
+}
+
+# The desktop widgets the last imported layout added ("desktop:widget:type", file "desktop"):
+# every next change (Apply, Restore) removes them, after it worked. Yours are never touched:
+# the type must match too, as Plasma may give a freed id to a new widget after a new login.
+js_forget() {
+old="$(cat "$BACKUP_DIR/desktop" 2>/dev/null || true)"
+case "$old" in *[!0-9A-Za-z_.:\ -]*) old="" ;; esac
+printf 'var OLD_DESK = "%s";\n' "$old"
+cat <<'EOF'
+function forgetDesktop() {
+  OLD_DESK.split(" ").filter(Boolean).forEach(function (entry) {
+    var e = entry.split(":"), all = desktops();
+    for (var i = 0; i < all.length; i++) {
+      var w = all[i].id === Number(e[0]) ? all[i].widgetById(Number(e[1])) : null;
+      if (w && typeof w.remove === "function" && w.type === e[2]) w.remove();
+    }
+  });
+}
+EOF
+}
+
 js_layout() {
-  [ -n "$(describe "$1")" ] || die "unknown layout '$1' (try --list)"
-  js_helpers
+  if [ -z "$(describe "$1")" ]; then   # an imported layout
+    f="$(layout_file "$1")" || die "unknown layout '$1' (try --list)"
+    h="$(hexof "$f")" || exit 1
+    js_data apply; printf 'var DATA = "%s";\n' "$h"; js_forget; js_helpers; js_import; js_finish
+    return
+  fi
+  js_forget; js_helpers
   case "$1" in
     modern-dock) cat <<'EOF'
 /* like GNOME 51: top bar with the launcher on the left (GNOME: Activities), the clock
@@ -224,12 +517,19 @@ EOF
 # Run a Plasma script. --print-reply makes dbus-send wait and fail if the script throws.
 # On failure the undo snapshot just taken ($snap) is dropped: it equals the current panels.
 # Only after a change worked are old snapshots pruned (5 newest kept).
+# $reply: our answer from the script's print(), between KLS[ and ]KLS (Plasma puts every
+# print() and its own warnings in one text; ours hold only letters, digits, | . _ - and spaces).
 eval_js() {
+  mkdir -p "$BACKUP_DIR"
+  out="$BACKUP_DIR/reply.$$.tmp"
   err="$(dbus-send --session --print-reply --dest=org.kde.plasmashell --type=method_call \
-    /PlasmaShell org.kde.PlasmaShell.evaluateScript "string:$1" 2>&1 >/dev/null)" || {
+    /PlasmaShell org.kde.PlasmaShell.evaluateScript "string:$1" 2>&1 >"$out")" || {
+    rm -f "$out"
     [ -z "${snap:-}" ] || rm -f "$snap"
-    die "Plasma could not change the panels (nothing changed): ${err#*Failed: }"
+    die "${2:-Plasma could not change the panels (nothing changed)}: ${err#*Failed: }"
   }
+  reply="$(tr -d '\n' < "$out" | sed -n 's/.*KLS\[\([^]]*\)\]KLS.*/\1/p')"
+  rm -f "$out"
   ls -1t "$BACKUP_DIR"/layout.*.js 2>/dev/null | tail -n +6 | while read -r f; do rm -f "$f"; done
 }
 
@@ -276,7 +576,7 @@ backup() {
 # shortcut: sed drops every line with the load call, so a panel widget whose saved text holds it
 # makes the restore fail (safely, nothing changes); anchor it once Plasma's exact line is checked.
 restore_js() {
-  eval_js "$(sed '/plasma.loadSerializedLayout(layout)/d' "$1")
+  eval_js "$(js_forget; sed '/plasma.loadSerializedLayout(layout)/d' "$1")
 layout.desktops = [];
 var before = panels(), old = {};
 for (var i = 0; i < before.length; i++) old[before[i].id] = true;
@@ -287,7 +587,8 @@ try {
   for (var j = 0; j < now.length; j++) if (!old[now[j].id]) now[j].remove();
   throw e;
 }
-for (var k = 0; k < before.length; k++) before[k].remove();"
+for (var k = 0; k < before.length; k++) before[k].remove();
+forgetDesktop();"
 }
 
 need_plasma() {
@@ -303,7 +604,103 @@ apply() {
   backup
   eval_js "$script"
   printf '%s\n' "$1" > "$BACKUP_DIR/current"   # shown as "Current" in the window
+  case "$reply" in *"|"*) ;; *) reply="|" ;; esac   # built-in layouts print nothing
+  printf '%s\n' "${reply#*|}" > "$BACKUP_DIR/desktop"
   echo "Applied layout: $1"
+  [ -z "${reply%%|*}" ] || echo "Skipped (not installed here): ${reply%%|*}"
+}
+
+# ---- layout files (the window's Import / Export buttons and card menu) ----
+
+# imported layout name -> its file; names are lowercase letters, digits and dashes only
+layout_file() {
+  case "$1" in ""|-*|*[!a-z0-9-]*) return 1 ;; esac
+  [ "${#1}" -le 40 ] && [ -f "$LAYOUTS/$1.json" ] || return 1
+  printf '%s\n' "$LAYOUTS/$1.json"
+}
+
+# a layout file as hex, for the Plasma script (32 KB at most: hex doubles it, and one
+# dbus-send argument is capped at 128 KiB)
+hexof() {
+  [ -s "$1" ] && [ "$(wc -c < "$1")" -le 32768 ] || die "not a layout file (empty or over 32 KB): $1"
+  h="$(od -An -v -tx1 "$1" | tr -d ' \n')"
+  case "$h" in *[!0-9a-f]*) die "could not read $1" ;; esac
+  printf '%s' "$h"
+}
+
+# $reply (hex) from js_export / js_check: the file goes to $1 (temp file first)
+save_reply() {
+  case "$reply" in ""|*[!0-9a-f]*) die "Plasma sent no layout back" ;; esac
+  tmp="$1.$$.tmp"
+  printf '%s\n' "$reply" | LC_ALL=C awk 'BEGIN { x = "0123456789abcdef" }
+    { for (i = 1; i < length($0); i += 2)
+        printf "%c", (index(x, substr($0, i, 1)) - 1) * 16 + index(x, substr($0, i + 1, 1)) - 1 }' > "$tmp" &&
+    mv "$tmp" "$1" || { rm -f "$tmp"; die "could not write $1"; }
+}
+
+export_layout() {
+  [ -n "${1:-}" ] || die "no file name given"
+  need_plasma
+  eval_js "$(js_export)" "could not read your panels"
+  save_reply "$1"
+  echo "Exported: $1"
+  [ "$(wc -c < "$1")" -le 32768 ] || echo "kde-layout-switch: warning: $1 is over 32 KB, too big to import"
+}
+
+# Import: Plasma checks and cleans the file (nothing changes); the cleaned copy is kept in
+# $LAYOUTS under a name made from the file's own name.
+import_layout() {
+  [ -f "${1:-}" ] || die "file not found: ${1:-}"
+  h="$(hexof "$1")" || exit 1
+  need_plasma
+  eval_js "$(js_data check; printf 'var DATA = "%s";\n' "$h"; js_check)" "could not import $1"
+  base="$(basename "$1" | tr '\n' ' ' | sed 's/\.[^.]*$//' | LC_ALL=C tr 'A-Z' 'a-z' |
+    LC_ALL=C sed 's/[^a-z0-9][^a-z0-9]*/-/g; s/^-*//' | cut -c1-36 | sed 's/-*$//')"
+  [ -n "$base" ] || base=layout
+  id="$base"; i=2
+  while [ -n "$(describe "$id")" ] || [ -e "$LAYOUTS/$id.json" ]; do id="$base-$i"; i=$((i + 1)); done
+  mkdir -p "$LAYOUTS"
+  save_reply "$LAYOUTS/$id.json"
+  echo "Imported: $id"
+}
+
+# The window's list: "name<TAB>preset|file<TAB>favorite 1|0<TAB>file contents (one line)",
+# in the order saved by --order; layouts not in it come last, deleted ones are left out.
+list_layouts() {
+  { cat "$BACKUP_DIR/order" 2>/dev/null || true
+    for p in $PRESETS; do echo "$p"; done
+    ls -1 "$LAYOUTS" 2>/dev/null | sed -n 's/\.json$//p'; } |
+  awk '{ fav = sub(/^\*/, "") } /^[a-z0-9][a-z0-9-]*$/ && !seen[$0]++ { print fav, $0 }' |
+  while read -r fav id; do
+    case " $PRESETS " in
+      *" $id "*) printf '%s\tpreset\t%s\t\n' "$id" "$fav" ;;
+      *) [ ! -f "$LAYOUTS/$id.json" ] || printf '%s\tfile\t%s\t%s\n' "$id" "$fav" "$(tr -d '\n' < "$LAYOUTS/$id.json")" ;;
+    esac
+  done
+}
+
+# --order NAME... : the window's order; "*NAME" = favorite
+set_order() {
+  mkdir -p "$BACKUP_DIR"
+  tmp="$BACKUP_DIR/order.$$.tmp"
+  : > "$tmp"
+  for id in "$@"; do
+    case "${id#\*}" in ""|-*|*[!a-z0-9-]*) rm -f "$tmp"; die "bad layout name '$id'" ;; esac
+    printf '%s\n' "$id" >> "$tmp"
+  done
+  mv "$tmp" "$BACKUP_DIR/order"
+}
+
+delete_layout() {
+  [ -z "$(describe "${1:-}")" ] || die "the built-in layouts cannot be deleted"
+  f="$(layout_file "${1:-}")" || die "unknown layout '${1:-}'"
+  rm -f "$f"
+  [ "$(cat "$BACKUP_DIR/current" 2>/dev/null)" != "$1" ] || rm -f "$BACKUP_DIR/current"
+  if [ -f "$BACKUP_DIR/order" ]; then
+    grep -vxF -e "$1" -e "*$1" "$BACKUP_DIR/order" > "$BACKUP_DIR/order.$$.tmp" || true
+    mv "$BACKUP_DIR/order.$$.tmp" "$BACKUP_DIR/order"
+  fi
+  echo "Deleted: $1"
 }
 
 # restore [original]: undo the last change, or bring back your own panels.
@@ -315,7 +712,7 @@ restore() {
   [ -f "$src" ] || die "no saved panels found"
   backup   # so this restore can be undone too
   restore_js "$src"
-  rm -f "$BACKUP_DIR/current"
+  rm -f "$BACKUP_DIR/current" "$BACKUP_DIR/desktop"
   echo "Restored $src"
 }
 
@@ -344,6 +741,12 @@ case "${1:-}" in
   --current)  cat "$BACKUP_DIR/current" 2>/dev/null || true ;;
   --wallpaper) wallpaper ;;
   --dry-run)  js_layout "${2:?layout name required}" ;;
+  # used by the window: Export, Import and the card menu
+  --export)   export_layout "${2:-}" ;;
+  --import)   import_layout "${2:-}" ;;
+  --layouts)  list_layouts ;;
+  --order)    shift; set_order "$@" ;;
+  --delete)   delete_layout "${2:-}" ;;
   --help|-h)  echo "Usage: kde-layout-switch [LAYOUT | --list | --restore [original] | --save-original | --dry-run LAYOUT]" ;;
   -*)         die "unknown option '$1'" ;;
   *)          apply "$1" ;;
