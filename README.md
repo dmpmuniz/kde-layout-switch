@@ -2,9 +2,9 @@
 
 Switch between native **KDE Plasma** panel/dock layouts with one command or a native Plasma window: the 4 layouts side by side, drawn over your own wallpaper with the icons they really add, plus **Import**, **Export**, **Restore**, **Apply** and **Exit** (keyboard: arrows, Enter, Esc; English or Portuguese). Export your panels to a file, share it, and import layouts made by others. The window is a small QML Plasma widget shown by `plasmawindowed` (part of Plasma); the logic is one POSIX shell script. Nothing extra to install. It drives Plasma's own scripting API through `dbus-send`.
 
-> **Tested on:** Fedora 45, KDE Plasma 6. It should work on other distros with Plasma 6, but that is untested. You are free to download and try it; if something breaks, please open an issue.
+> **Tested on:** Fedora 45 and Debian 13 (Plasma 6.3), KDE Plasma 6. It should work on other distros with Plasma 6, but that is untested. You are free to download and try it; if something breaks, please open an issue.
 >
-> **Testado em:** Fedora 45, KDE Plasma 6. Deve funcionar em outras distros com Plasma 6, mas isso não foi testado. Fique à vontade para baixar e testar; se algo quebrar, abra uma issue.
+> **Testado em:** Fedora 45 e Debian 13 (Plasma 6.3), KDE Plasma 6. Deve funcionar em outras distros com Plasma 6, mas isso não foi testado. Fique à vontade para baixar e testar; se algo quebrar, abra uma issue.
 
 ## Install and run
 

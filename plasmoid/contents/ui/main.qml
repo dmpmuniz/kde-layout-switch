@@ -23,7 +23,10 @@ PlasmoidItem {
     // Only in its own window (plasmawindowed sets the form factor Application). Added as a
     // widget to the desktop or a panel, its window is Plasma's own: Exit would close the
     // desktop. metadata.json hides it from "Add Widgets"; this covers one added before.
+    // Plasma 6.3 plasmawindowed, first launch (no saved state): no containment and form
+    // factor Planar, so also count "no containment" as a window (plasmashell always has one).
     readonly property bool windowed: Plasmoid.formFactor === PlasmaCore.Types.Application
+        || !Plasmoid.containment || Plasmoid.containment.pluginName === ""
 
     // fixed path written by install.sh; only fixed words from `layouts` are appended
     readonly property string cli: '"$HOME/.local/bin/kde-layout-switch"'
