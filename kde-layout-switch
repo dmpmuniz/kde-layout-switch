@@ -81,11 +81,11 @@ function set(w, group, values) {
   for (var k in values) w.writeConfig(k, values[k]);
   return w;
 }
-/* Launcher icon "start-here": the distribution's logo (fedora-logos installs it), as
-   Fedora's own kde-settings sets for Kickoff/Kicker/Dashboard. It fills its square;
-   Breeze's start-here-kde-symbolic covers only ~12% of it and looks tiny in a 30px bar.
-   Without a start-here icon the launcher falls back to the KDE symbol by itself. */
-var LAUNCHER_ICON = { icon: "start-here" };
+/* Launcher icon: the distribution's logo (LOGO, found by js_logo(): start-here on Fedora,
+   as its own kde-settings sets, emblem-debian on Debian). It fills its square; Breeze's
+   start-here-kde-symbolic covers only ~12% of it and looks tiny in a 30px bar. No logo
+   found: nothing is written and the launcher keeps its own KDE icon (never a broken one). */
+var LAUNCHER_ICON = LOGO ? { icon: LOGO } : {};
 function launcher(p) { return set(add(p, "org.kde.plasma.kickoff"), "General", LAUNCHER_ICON); }
 function appmenu(p) { return add(p, "org.kde.plasma.appmenu"); }
 function sep(p) { return add(p, "org.kde.plasma.marginsseparator"); }
@@ -138,7 +138,7 @@ function tasks(p, fill, launchers, dock) {
 /* fullscreen app launcher (Application Dashboard, from kdeplasma-addons), following
    your theme (it is forced dark by default); falls back to the normal launcher */
 function dashboard(p) {
-  return set(add(p, "org.kde.plasma.kickerdash"), "General", { forceDarkMode: false, icon: "start-here" }) || launcher(p);
+  return set(add(p, "org.kde.plasma.kickerdash"), "General", Object.assign({ forceDarkMode: false }, LAUNCHER_ICON)) || launcher(p);
 }
 /* top bar (Modern, Side dock), like GNOME's: [launcher] [app menu] | clock + bell in
    the middle of the screen | tray, logout screen button. Two flexible spacers: Plasma
@@ -214,6 +214,8 @@ var SAFE = {
     show_requestLogout: "b", show_requestLogoutScreen: "b", show_lockScreen: "b", show_switchUser: "b",
     show_suspendToDisk: "b", show_suspendToRam: "b" } },
   "org.kde.plasma.showdesktop": { General: { icon: "s" } },
+  "org.kde.plasma.pager": { General: { displayedText: "i", showWindowOutlines: "b", showWindowIcons: "b",
+    showOnlyCurrentScreen: "b", wrapPage: "b", currentDesktopSelected: "i", pagerLayout: "i" } },
   "org.kde.plasma.appmenu": { Appearance: { compactView: "b" } }
 };
 var FORMAT = "kde-layout-switch/1", DESKTOP_ID = /^[\w.-]{1,80}\.desktop$/, skipped = [];
@@ -237,8 +239,12 @@ function value(type, v) {
   case "i": v = Number(v); return isFinite(v) && Math.abs(v) < 100000 ? Math.round(v) : undefined;
   case "s": v = String(v);   /* no paths, links, mail or your user name (dd/MM/yyyy is fine) */
     return v.length <= 64 && !/^[\/~]|:\/\/|[\\@]/.test(v) && (USER.length < 3 || v.indexOf(USER) < 0) ? v : undefined;
-  case "kde": return list(v).filter(function (x) { return /^org\.kde\.[\w.]{1,80}$/.test(x); });
-  case "apps": return list(v).filter(function (x) { return /^preferred:\/\/\w{1,30}$/.test(x) || app(x); });
+  case "kde": return list(v).filter(function (x) { return /^org\.kde\.[\w.-]{1,80}$/.test(x); });
+  case "apps": return list(v).filter(function (x) {
+      var ok = /^preferred:\/\/\w{1,30}$/.test(x) || app(x);
+      if (!ok && MODE === "apply" && x.indexOf("applications:") === 0 && DESKTOP_ID.test(x.slice(13))) skipped.push(x.slice(13));
+      return ok;
+    });
   case "app": v = String(v); return app(v) ? v : undefined;
   }
 }
@@ -394,10 +400,15 @@ EOF
 # Prints "<skipped>|<desktop widgets added, as desktop:widget:type>".
 js_import() {
 cat <<'EOF'
+/* a launcher icon that is a distribution logo (start-here, emblem-debian, fedora-logo-icon):
+   this system's logo instead, or the launcher's own icon (another system's logo is missing here) */
+var LAUNCHERS = ["org.kde.plasma.kickoff", "org.kde.plasma.kicker", "org.kde.plasma.kickerdash"];
+var DISTRO_LOGO = /^(start-here|distributor-logo.*|emblem-[\w-]+|[\w-]+-logo(-icon)?)$/;
 function setUp(widget, w) {
   var x = settingsOf(widget);
   for (var g in w.config) for (var k in w.config[g]) {
     var v = w.config[g][k];
+    if (k === "icon" && LAUNCHERS.indexOf(w.plugin) >= 0 && DISTRO_LOGO.test(v)) { if (!LOGO) continue; v = LOGO; }
     if (SAFE[w.plugin][g][k] === "app") v = "file://" + applicationPath(v.slice(13));
     x.currentConfigGroup = [g];
     x.writeConfig(k, v);
@@ -442,6 +453,47 @@ print("KLS[" + skipped.join(" ") + "|" + placed.join(" ") + "]KLS");
 EOF
 }
 
+# The XDG data folders (yours first), where icon themes and pixmaps live
+data_dirs() { printf '%s:%s' "${XDG_DATA_HOME:-$HOME/.local/share}" "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" | tr ':' ' '; }
+
+# An icon by name in any icon theme or pixmaps folder, e.g. start-here
+icon_exists() {
+  case "$1" in ""|*[!A-Za-z0-9._-]*) return 1 ;; esac
+  for d in $(data_dirs); do
+    for f in "$d"/icons/*/*/*/"$1".* "$d"/pixmaps/"$1".*; do [ ! -e "$f" ] || return 0; done
+  done
+  return 1
+}
+
+# The distribution's logo for launchers ("" = none, the launcher keeps its KDE icon):
+# 1. a name the system declares: start-here (Fedora's fedora-logos), os-release's LOGO;
+# 2. else the icon files named after the distribution (os-release ID, then ID_LIKE: Kubuntu,
+#    neon, ...), the ID as a whole word (arch: not "archive"), best first: <id>-logo(-icon) or
+#    distributor-logo-<id>, emblem-<id> (Debian), other names, then -symbolic/-white/-dark/-light
+#    variants (a white logo vanishes on a light panel); the shortest name on a tie.
+js_logo() {
+  rel="$(cat /etc/os-release 2>/dev/null || cat /usr/lib/os-release 2>/dev/null || true)"
+  field() { printf '%s\n' "$rel" | sed -n "s/^$1=//p" | tr -d "\"'"; }
+  logo=""
+  for i in start-here "$(field LOGO)"; do
+    if icon_exists "$i"; then logo="$i"; break; fi
+  done
+  for id in $(field ID) $(field ID_LIKE); do
+    [ -z "$logo" ] || break
+    case "$id" in *[!a-z0-9._-]*) continue ;; esac
+    logo="$(for d in $(data_dirs); do find "$d/icons" "$d/pixmaps" -name "*$id*" 2>/dev/null; done |
+      sed 's|.*/||; s/\.[^.]*$//' | sort -u | awk -v id="$id" '
+      BEGIN { w = id; gsub(/\./, "\\.", w); word = "(^|-)" w "(-|$)" }
+      $0 ~ word && /^[A-Za-z0-9._-]+$/ {
+        s = ($0 == id "-logo-icon" || $0 == id "-logo" || $0 == "distributor-logo-" id) ? 1 \
+          : $0 == "emblem-" id ? 2 : $0 !~ /-(symbolic|white|dark|light)$/ ? 3 : 4
+        if (best == "" || s < bs || (s == bs && length($0) < length(best))) { best = $0; bs = s }
+      }
+      END { print best }')"
+  done
+  printf 'var LOGO = "%s";\n' "$logo"
+}
+
 # The desktop widgets the last imported layout added ("desktop:widget:type", file "desktop"):
 # every next change (Apply, Restore) removes them, after it worked. Yours are never touched:
 # the type must match too, as Plasma may give a freed id to a new widget after a new login.
@@ -466,10 +518,10 @@ js_layout() {
   if [ -z "$(describe "$1")" ]; then   # an imported layout
     f="$(layout_file "$1")" || die "unknown layout '$1' (try --list)"
     h="$(hexof "$f")" || exit 1
-    js_data apply; printf 'var DATA = "%s";\n' "$h"; js_forget; js_helpers; js_import; js_finish
+    js_data apply; printf 'var DATA = "%s";\n' "$h"; js_logo; js_forget; js_helpers; js_import; js_finish
     return
   fi
-  js_forget; js_helpers
+  js_logo; js_forget; js_helpers
   case "$1" in
     modern-dock) cat <<'EOF'
 /* like GNOME 51: top bar with the launcher on the left (GNOME: Activities), the clock
