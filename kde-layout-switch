@@ -586,14 +586,19 @@ eval_js() {
 }
 
 # Plasma's own snapshot of the panels as a script (PlasmaShell.dumpCurrentLayoutJS).
-# dbus-send prints the bytes as hex ("array of bytes [ 76 61 ... ]"); awk turns them back.
+# dbus-send prints the bytes as hex lines between "array of bytes [" and "]" (always: the
+# dump has newlines, and only all-printable bytes are printed as a string).
 dump() {
   dbus-send --session --print-reply --dest=org.kde.plasmashell --type=method_call \
     /PlasmaShell org.kde.PlasmaShell.dumpCurrentLayoutJS 2>/dev/null |
-    LC_ALL=C awk 'BEGIN { h = "0123456789abcdef" }
-      /array of bytes \[/ { on = 1; next }  on && /^ *\]/ { on = 0 }
-      on { for (i = 1; i <= NF; i++)
-             printf "%c", (index(h, substr($i, 1, 1)) - 1) * 16 + index(h, substr($i, 2, 1)) - 1 }'
+    sed -n '/array of bytes \[/,/^ *\]/p' | sed '1d;$d' | unhex
+}
+
+# hex (spaces and newlines ignored) -> bytes
+unhex() {
+  LC_ALL=C awk 'BEGIN { h = "0123456789abcdef" }
+    { gsub(/[^0-9a-f]/, ""); for (i = 1; i < length($0); i += 2)
+        printf "%c", (index(h, substr($0, i, 1)) - 1) * 16 + index(h, substr($0, i + 1, 1)) - 1 }'
 }
 
 # Save the current panels to $1 (written to a temp file first, so never half a file;
@@ -606,6 +611,7 @@ snapshot() {
   dump > "$tmp" && grep -q 'loadSerializedLayout' "$tmp" && mv "$tmp" "$1" || { rm -f "$tmp"; return 1; }
   [ "$(wc -c < "$1")" -le 126000 ] ||
     echo "kde-layout-switch: warning: $1 is over 126 KB; Plasma may be unable to restore it" >&2
+  fresh="$1"   # the panels as they are now, for backup()
 }
 
 # Your own panels, saved once (the window does it when it opens, apply before changing anything).
@@ -619,7 +625,9 @@ save_original() {
 backup() {
   save_original
   snap="$BACKUP_DIR/layout.$(date +%Y%m%d-%H%M%S).$$.js"
-  snapshot "$snap" || die "could not save your current panels"
+  # just saved as original.js in this run: copy it, no second dump of the same panels
+  if [ -n "${fresh:-}" ]; then cp "$fresh" "$snap" || { rm -f "$snap"; die "could not save your current panels"; }
+  else snapshot "$snap" || die "could not save your current panels"; fi
 }
 
 # Rebuild panels from a snapshot, live: no plasmashell restart, so no app is closed.
@@ -688,10 +696,7 @@ hexof() {
 save_reply() {
   case "$reply" in ""|*[!0-9a-f]*) die "Plasma sent no layout back" ;; esac
   tmp="$1.$$.tmp"
-  printf '%s\n' "$reply" | LC_ALL=C awk 'BEGIN { x = "0123456789abcdef" }
-    { for (i = 1; i < length($0); i += 2)
-        printf "%c", (index(x, substr($0, i, 1)) - 1) * 16 + index(x, substr($0, i + 1, 1)) - 1 }' > "$tmp" &&
-    mv "$tmp" "$1" || { rm -f "$tmp"; die "could not write $1"; }
+  printf '%s\n' "$reply" | unhex > "$tmp" && mv "$tmp" "$1" || { rm -f "$tmp"; die "could not write $1"; }
 }
 
 export_layout() {

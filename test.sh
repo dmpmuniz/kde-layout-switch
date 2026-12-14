@@ -86,6 +86,8 @@ state() { printf 'var plasma = getApiVersion(1);\n\nvar layout = {"panels": [{"n
 # first apply: your own panels saved once (byte for byte, UTF-8 too), plus an undo snapshot
 state mine; "$KLS" classic >/dev/null || fail "apply"
 cmp -s "$T/state" "$B/original.js" || fail "original.js is not Plasma's dump"
+[ "$(grep -c dumpCurrentLayoutJS "$T/dbus.log")" = 1 ] || fail "first apply asked Plasma for the same panels twice"
+cmp -s "$T/state" "$(ls -1t "$B"/layout.*.js | head -n 1)" || fail "first undo snapshot is not Plasma's dump"
 grep -q 'org.kde.plasma.icontasks' "$T/script" || fail "layout script not sent"
 state tool1; "$KLS" modern-dock >/dev/null
 cmp -s "$T/state" "$B/original.js" && fail "original.js overwritten"
