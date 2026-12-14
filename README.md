@@ -2,6 +2,8 @@
 
 English · [Português](README.pt-BR.md) · [Español](README.es.md)
 
+![The Panel Layout window with the four layouts, over a desktop using the Modern layout](assets/screenshot.webp)
+
 Change your KDE Plasma 6 panels in one click. Pick one of 4 ready-made layouts, apply it, and go back to your own panels any time. You can also export your panels to a file and import layouts that other people shared.
 
 ## Install

@@ -2,6 +2,8 @@
 
 [English](README.md) · [Português](README.pt-BR.md) · Español
 
+![La ventana Panel Layout con los cuatro diseños, sobre un escritorio con el diseño Moderno](assets/screenshot.webp)
+
 Cambia los paneles de tu KDE Plasma 6 con un clic. Elige uno de 4 diseños listos, aplícalo y vuelve a tus propios paneles cuando quieras. También puedes exportar tus paneles a un archivo e importar diseños que otras personas compartieron.
 
 ## Instalación
