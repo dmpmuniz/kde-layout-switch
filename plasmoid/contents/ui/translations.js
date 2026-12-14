@@ -1,5 +1,6 @@
 .pragma library
 // Window texts by language; English is the key. A missing text stays in English.
+// es, de, fr: translated with AI, not yet reviewed by native speakers; corrections welcome.
 // New language: add a block with the two-letter code (the part before "_" of `locale`).
 
 const texts = {

@@ -39,7 +39,7 @@ The file only holds panel layout, never personal data like your user name, file 
 ## Good to know
 
 - **Apply replaces all your panels, on every screen.** Restore brings them back. Plasma is not restarted, so open apps stay open.
-- The window follows your system language: English, Portuguese, Spanish, German or French.
+- The window follows your system language: English, Portuguese, Spanish, German or French. The Spanish, German and French texts were translated with AI and not yet reviewed by native speakers; corrections are welcome in [translations.js](plasmoid/contents/ui/translations.js).
 - Tested on Fedora 45 and Debian 13 (Plasma 6.3). Other distros with Plasma 6 should work but are untested. If something breaks, please open an issue.
 
 ## Command line

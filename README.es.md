@@ -39,7 +39,7 @@ El archivo solo contiene la disposición de los paneles, nunca datos personales 
 ## Bueno saber
 
 - **Aplicar reemplaza todos tus paneles, en todas las pantallas.** Restaurar los devuelve. Plasma no se reinicia, así que las aplicaciones abiertas siguen abiertas.
-- La ventana sigue el idioma del sistema: inglés, portugués, español, alemán o francés.
+- La ventana sigue el idioma del sistema: inglés, portugués, español, alemán o francés. Los textos en español, alemán y francés se tradujeron con IA y aún no los han revisado hablantes nativos; las correcciones son bienvenidas en [translations.js](plasmoid/contents/ui/translations.js).
 - Probado en Fedora 45 y Debian 13 (Plasma 6.3). Otras distros con Plasma 6 deberían funcionar, pero no se han probado. Si algo falla, abre un issue.
 
 ## Línea de comandos
