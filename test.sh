@@ -131,6 +131,9 @@ grep -q '"handmade é"' "$B/original.js" || fail "your newer own panels were not
 "$KLS" modern-dock >/dev/null; "$KLS" --restore >/dev/null; state undone; "$KLS" classic >/dev/null
 grep -q '"handmade é"' "$B/original.js" || fail "an undo was taken as your own panels"
 [ "$("$KLS" --current)" = classic ] || fail "--current after an undo and apply"
+# an undo from an older version left no "current": Restore still brings back original.js
+rm -f "$B/current"; state oldundo; "$KLS" --restore original >/dev/null
+grep -q '"name": "handmade é"' "$T/script" || fail "Restore took the panels on screen as your own"
 
 # --wallpaper: the image of the desktop's org.kde.image wallpaper (a package: its 1920x1080 image)
 mkdir -p "$T/wp/contents/images"; : > "$T/wp/contents/images/1920x1080.png"; : > "$T/wp/contents/images/1024x768.png"
