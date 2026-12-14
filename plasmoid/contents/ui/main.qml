@@ -9,6 +9,7 @@ import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasma5support as P5Support
+import "translations.js" as Translations
 
 PlasmoidItem {
     id: root
@@ -65,42 +66,14 @@ PlasmoidItem {
         const w = e.data.panels.reduce((sum, q) => sum + q.widgets.filter(x => x.plugin !== "org.kde.plasma.panelspacer").length, 0)
             + (e.data.desktop || []).length
         const screens = new Set(e.data.panels.concat(e.data.desktop || []).map(q => q.screen || 0)).size
-        return tr(n === 1 ? "1 panel, %1 widgets" : "%2 panels, %1 widgets", w, n) + (screens > 1 ? ", " + tr("%1 screens", screens) : "")
+        return tr(n === 1 ? "1 panel" : "%1 panels", n) + ", " + tr(w === 1 ? "1 widget" : "%1 widgets", w)
+            + (screens > 1 ? ", " + tr("%1 screens", screens) : "")
     }
 
-    // shortcut: Portuguese only, in this file; for more languages move to i18n() + .po catalogs
-    readonly property bool pt: Qt.locale().name.indexOf("pt") === 0
-    readonly property var ptText: ({
-        "Pick a layout, then Apply. Restore brings back your own panels.": "Escolha um layout e clique em Aplicar. Restaurar traz seus painéis de volta.",
-        "Modern": "Moderno", "Classic": "Clássico", "Side dock": "Dock lateral", "Compact": "Compacto",
-        "Top bar and a dock at the bottom": "Barra no topo e dock embaixo",
-        "One panel at the bottom": "Um painel embaixo",
-        "Top bar and a dock on the left": "Barra no topo e dock à esquerda",
-        "One slim panel at the top": "Um painel fino no topo",
-        "Current": "Atual", "Restore": "Restaurar", "Apply": "Aplicar", "Exit": "Sair",
-        "Applying %1…": "Aplicando %1…", "%1 applied.": "%1 aplicado.",
-        "Restoring your own panels…": "Restaurando seus painéis…",
-        "Your own panels are back.": "Seus painéis estão de volta.",
-        "Your own panels were saved. Restore brings them back.": "Seus painéis foram salvos. Restaurar traz eles de volta.",
-        "Bring back the panels you had before using this app": "Traz de volta os painéis que você tinha antes de usar este app",
-        "Import": "Importar", "Export": "Exportar",
-        "Add a layout file someone shared": "Adiciona um arquivo de layout que alguém compartilhou",
-        "Save your current panels to a file to share": "Salva seus painéis atuais num arquivo para compartilhar",
-        "Export layout": "Exportar layout", "Import layout": "Importar layout", "Layout files": "Arquivos de layout",
-        "Exporting…": "Exportando…", "Importing…": "Importando…", "Deleting…": "Excluindo…",
-        "Layout saved to %1.": "Layout salvo em %1.",
-        "%1 imported.": "%1 importado.", "%1 deleted.": "%1 excluído.",
-        "Not installed here, left out: %1": "Não instalado aqui, ficou de fora: %1",
-        "1 panel, %1 widgets": "1 painel, %1 widgets", "%2 panels, %1 widgets": "%2 painéis, %1 widgets", "%1 screens": "%1 telas",
-        "Add to favorites": "Favoritar", "Remove from favorites": "Remover dos favoritos",
-        "Move back": "Mover para trás", "Move forward": "Mover para frente",
-        "Open Panel Layout from the app menu. You can remove this widget.": "Abra o Panel Layout pelo menu de aplicativos. Você pode remover este widget.",
-        "Delete…": "Excluir…", "Delete layout?": "Excluir layout?", "Delete": "Excluir",
-        "“%1” leaves the list. Your panels stay as they are.": "“%1” sai da lista. Seus painéis continuam como estão.", "Cancel": "Cancelar", "More": "Mais"
-    })
-    function tr(s, a, b) {
-        const t = pt && ptText[s] ? ptText[s] : s
-        return t.replace("%1", a === undefined ? "%1" : a).replace("%2", b === undefined ? "%2" : b)
+    readonly property var texts: Translations.pick(Qt.locale())   // translations.js
+    function tr(s, a) {
+        const t = texts[s] || s
+        return a === undefined ? t : t.replace("%1", () => a)   // a function: "$" in a file name stays as is
     }
 
     P5Support.DataSource {

@@ -38,6 +38,10 @@ cat > "$APPS_DIR/kde-layout-switch.desktop" <<DESKTOP
 Type=Application
 Name=Panel Layout
 Comment=Try native KDE Plasma panel layouts and go back to your own
+Comment[pt]=Experimente layouts de painel nativos do KDE Plasma e volte aos seus
+Comment[es]=Prueba diseños de panel nativos de KDE Plasma y vuelve a los tuyos
+Comment[de]=Native KDE-Plasma-Leistenlayouts ausprobieren und zu Ihren eigenen zurückkehren
+Comment[fr]=Essayez les dispositions de panneaux natives de KDE Plasma et revenez aux vôtres
 Exec="$BIN_DIR/kde-layout-switch"
 Icon=kde-layout-switch
 Terminal=false
