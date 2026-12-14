@@ -781,16 +781,13 @@ restore() {
 }
 
 # The desktop's wallpaper image (for the previews): the first [..][Wallpaper][org.kde.image]
-# [General] Image= in appletsrc. A wallpaper package (folder) gives one of its images.
+# [General] Image= in appletsrc. A wallpaper package (folder) gives its first image.
 # Prints nothing when unknown (default wallpaper never changed, or another plugin).
 wallpaper() {
   img="$(awk '/^\[Containments\]\[[0-9]+\]\[Wallpaper\]\[org\.kde\.image\]\[General\]$/ { on = 1; next }
               /^\[/ { on = 0 }  on && /^Image=/ { sub(/^Image=/, ""); print; exit }' "$APPLETSRC" 2>/dev/null || true)"
   img="${img#file://}"; img="${img%/}"
-  # a package: its 1920x1080 image if it has one (by name, 1024x768 or a portrait one comes first)
-  if [ -d "$img" ]; then
-    for f in "$img"/contents/images/1920x1080.* "$img"/contents/images/*; do [ ! -f "$f" ] || { img="$f"; break; }; done
-  fi
+  [ ! -d "$img" ] || img="$(ls -1 "$img"/contents/images/* 2>/dev/null | head -n 1)"
   [ -z "$img" ] || [ ! -f "$img" ] || printf '%s\n' "$img"
 }
 
