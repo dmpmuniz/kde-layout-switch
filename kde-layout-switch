@@ -615,9 +615,12 @@ save_original() {
   echo "Your own panels were saved. Restore brings them back."
 }
 
-# Before every change: keep the current panels, so --restore can undo it.
+# Before every change: keep the current panels, so --restore can undo it. With no layout
+# of this app on ("current" missing), the panels are your own: they become the new
+# original.js, so the window's Restore never brings back older ones than you last made.
 backup() {
-  save_original
+  if [ -f "$BACKUP_DIR/current" ]; then save_original
+  else snapshot "$BACKUP_DIR/original.js" || die "could not save your current panels"; fi
   snap="$BACKUP_DIR/layout.$(date +%Y%m%d-%H%M%S).$$.js"
   snapshot "$snap" || die "could not save your current panels"
 }
@@ -747,7 +750,7 @@ delete_layout() {
   [ -z "$(describe "${1:-}")" ] || die "the built-in layouts cannot be deleted"
   f="$(layout_file "${1:-}")" || die "unknown layout '${1:-}'"
   rm -f "$f"
-  [ "$(cat "$BACKUP_DIR/current" 2>/dev/null)" != "$1" ] || rm -f "$BACKUP_DIR/current"
+  [ "$(cat "$BACKUP_DIR/current" 2>/dev/null)" != "$1" ] || echo - > "$BACKUP_DIR/current"   # still not your own panels
   if [ -f "$BACKUP_DIR/order" ]; then
     grep -vxF -e "$1" -e "*$1" "$BACKUP_DIR/order" > "$BACKUP_DIR/order.$$.tmp" || true
     mv "$BACKUP_DIR/order.$$.tmp" "$BACKUP_DIR/order"
@@ -765,17 +768,23 @@ restore() {
   backup   # so this restore can be undone too
   restore_js "$src"
   rm -f "$BACKUP_DIR/current" "$BACKUP_DIR/desktop"
+  # an undo brings back some earlier state, not your own panels: "-" (no card) keeps
+  # the next change from taking it as your own (see backup)
+  [ "${1:-}" = original ] || echo - > "$BACKUP_DIR/current"
   echo "Restored $src"
 }
 
 # The desktop's wallpaper image (for the previews): the first [..][Wallpaper][org.kde.image]
-# [General] Image= in appletsrc. A wallpaper package (folder) gives its first image.
+# [General] Image= in appletsrc. A wallpaper package (folder) gives one of its images.
 # Prints nothing when unknown (default wallpaper never changed, or another plugin).
 wallpaper() {
   img="$(awk '/^\[Containments\]\[[0-9]+\]\[Wallpaper\]\[org\.kde\.image\]\[General\]$/ { on = 1; next }
-              /^\[/ { on = 0 }  on && /^Image=/ { sub(/^Image=/, ""); print; exit }' "$APPLETSRC" 2>/dev/null)"
+              /^\[/ { on = 0 }  on && /^Image=/ { sub(/^Image=/, ""); print; exit }' "$APPLETSRC" 2>/dev/null || true)"
   img="${img#file://}"; img="${img%/}"
-  [ ! -d "$img" ] || img="$(ls -1 "$img"/contents/images/* 2>/dev/null | head -n 1)"
+  # a package: its 1920x1080 image if it has one (by name, 1024x768 or a portrait one comes first)
+  if [ -d "$img" ]; then
+    for f in "$img"/contents/images/1920x1080.* "$img"/contents/images/*; do [ ! -f "$f" ] || { img="$f"; break; }; done
+  fi
   [ -z "$img" ] || [ ! -f "$img" ] || printf '%s\n' "$img"
 }
 
@@ -790,7 +799,7 @@ case "${1:-}" in
   --list|-l)  for p in $PRESETS; do printf '%-12s %s\n' "$p" "$(describe "$p")"; done ;;
   --restore)  restore "${2:-}" ;;
   --save-original) save_original ;;
-  --current)  cat "$BACKUP_DIR/current" 2>/dev/null || true ;;
+  --current)  grep -vx -- - "$BACKUP_DIR/current" 2>/dev/null || true ;;
   --wallpaper) wallpaper ;;
   --dry-run)  js_layout "${2:?layout name required}" ;;
   # used by the window: Export, Import and the card menu

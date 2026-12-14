@@ -91,7 +91,7 @@ PlasmoidItem {
             if (is("--wallpaper")) { root.wallpaper = out ? "file://" + out.split("/").map(encodeURIComponent).join("/") : ""; return }
             // errors and warnings (backup too big to restore) are shown as the script wrote them
             const warn = out.indexOf("warning:") >= 0
-            const text = out.replace(/kde-layout-switch: /g, "").replace(/\n/g, " ")
+            const text = out.split("\n").map(l => root.tr(l.replace(/^kde-layout-switch: /, ""))).join(" ")   // common errors translated
             root.busy = false
             if (is("--save-original")) {   // says something only the first time
                 if (out) { root.failed = !ok || warn; root.status = ok && !warn ? root.tr(out) : text }

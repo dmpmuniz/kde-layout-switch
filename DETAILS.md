@@ -62,10 +62,14 @@ kde-layout-switch modern-dock     # apply
 kde-layout-switch --dry-run left-dock   # print the Plasma script, change nothing
 kde-layout-switch --restore       # undo the last change
 kde-layout-switch --restore original   # back to your own panels
-kde-layout-switch --save-original # keep your current panels for Restore (once; the window does it on open)
+kde-layout-switch --save-original # keep your current panels for Restore (if none saved yet; the window does it on open)
 ```
 
-Before any change the current panels are saved with Plasma's own snapshot (`dumpCurrentLayoutJS`) to `~/.local/share/kde-layout-switch/` (last 5 kept). Your own panels are saved once, the first time you open the window or apply, as `original.js`; the window's **Restore** button brings them back. Restoring rebuilds the panels live: Plasma is **not** restarted, so no open app is closed, and your wallpaper and your own desktop widgets are not touched (desktop widgets an imported layout added are removed). `--restore` saves the current state first, so running it again undoes it (the panels only: desktop widgets an imported layout added do not come back). Applying **removes all existing panels, on every screen**; the built-in layouts are built on the main screen only, imported ones on each screen as in the file (see "Share layouts").
+Before any change the current panels are saved with Plasma's own snapshot (`dumpCurrentLayoutJS`) to `~/.local/share/kde-layout-switch/` (last 5 kept). Your own panels are saved as `original.js` the first time you open the window, and again before every change made while no layout of this app is on (so panels you made by hand later count as your own too); the window's **Restore** button brings them back. Restoring rebuilds the panels live: Plasma is **not** restarted, so no open app is closed, and your wallpaper and your own desktop widgets are not touched (desktop widgets an imported layout added are removed). `--restore` saves the current state first, so running it again undoes it (the panels only: desktop widgets an imported layout added do not come back). Applying **removes all existing panels, on every screen**; the built-in layouts are built on the main screen only, imported ones on each screen as in the file (see "Share layouts").
+
+## Tests
+
+`sh test.sh` runs the tests without Plasma (fake `dbus-send`; with Node.js installed, also the layout files and the translations). Run it before a pull request.
 
 ## License
 

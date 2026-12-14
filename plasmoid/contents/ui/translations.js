@@ -31,7 +31,9 @@ const texts = {
         "Open Panel Layout from the app menu. You can remove this widget.": "Abra o Panel Layout pelo menu de aplicativos. Você pode remover este widget.",
         "Delete…": "Excluir…", "Delete layout?": "Excluir layout?", "Delete": "Excluir",
         "“%1” leaves the list. Your panels stay as they are.": "“%1” sai da lista. Seus painéis continuam como estão.",
-        "Cancel": "Cancelar", "More": "Mais"
+        "Cancel": "Cancelar", "More": "Mais",
+        // errors from the script (the rest stay in English)
+        "Plasma is not running": "O Plasma não está rodando", "no saved panels found": "Nenhum painel salvo encontrado"
     },
     es: {
         "Pick a layout, then Apply. Restore brings back your own panels.": "Elige un diseño y pulsa Aplicar. Restaurar devuelve tus propios paneles.",
@@ -60,7 +62,9 @@ const texts = {
         "Open Panel Layout from the app menu. You can remove this widget.": "Abre Panel Layout desde el menú de aplicaciones. Puedes quitar este widget.",
         "Delete…": "Eliminar…", "Delete layout?": "¿Eliminar diseño?", "Delete": "Eliminar",
         "“%1” leaves the list. Your panels stay as they are.": "“%1” sale de la lista. Tus paneles quedan como están.",
-        "Cancel": "Cancelar", "More": "Más"
+        "Cancel": "Cancelar", "More": "Más",
+        // errors from the script (the rest stay in English)
+        "Plasma is not running": "Plasma no se está ejecutando", "no saved panels found": "No se encontraron paneles guardados"
     },
     de: {
         "Pick a layout, then Apply. Restore brings back your own panels.": "Wählen Sie ein Layout und dann Anwenden. Wiederherstellen bringt Ihre eigenen Leisten zurück.",
@@ -89,7 +93,9 @@ const texts = {
         "Open Panel Layout from the app menu. You can remove this widget.": "Öffnen Sie Panel Layout über das Anwendungsmenü. Sie können dieses Widget entfernen.",
         "Delete…": "Löschen…", "Delete layout?": "Layout löschen?", "Delete": "Löschen",
         "“%1” leaves the list. Your panels stay as they are.": "„%1“ wird aus der Liste entfernt. Ihre Leisten bleiben, wie sie sind.",
-        "Cancel": "Abbrechen", "More": "Mehr"
+        "Cancel": "Abbrechen", "More": "Mehr",
+        // errors from the script (the rest stay in English)
+        "Plasma is not running": "Plasma läuft nicht", "no saved panels found": "Keine gespeicherten Leisten gefunden"
     },
     fr: {
         "Pick a layout, then Apply. Restore brings back your own panels.": "Choisissez une disposition, puis Appliquer. Restaurer rétablit vos propres panneaux.",
@@ -118,7 +124,9 @@ const texts = {
         "Open Panel Layout from the app menu. You can remove this widget.": "Ouvrez Panel Layout depuis le menu des applications. Vous pouvez supprimer ce widget.",
         "Delete…": "Supprimer…", "Delete layout?": "Supprimer la disposition ?", "Delete": "Supprimer",
         "“%1” leaves the list. Your panels stay as they are.": "« %1 » quitte la liste. Vos panneaux restent tels quels.",
-        "Cancel": "Annuler", "More": "Plus"
+        "Cancel": "Annuler", "More": "Plus",
+        // errors from the script (the rest stay in English)
+        "Plasma is not running": "Plasma n'est pas lancé", "no saved panels found": "Aucun panneau enregistré trouvé"
     }
 }
 
