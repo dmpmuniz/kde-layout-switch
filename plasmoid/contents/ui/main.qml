@@ -565,6 +565,7 @@ PlasmoidItem {
     Component {
         id: windowContent
         ColumnLayout {
+            id: content
             spacing: 0
             focus: true
             // arrows: move; Ctrl+arrows: move the card; Delete: delete an imported one; Menu: card menu
@@ -582,6 +583,13 @@ PlasmoidItem {
                 default: return
                 }
                 event.accepted = true
+            }
+
+            // the title bar's close button too: closing kills the running script (plasma5support
+            // deletes its process), which could leave panels changed but not marked as this app's
+            Connections {
+                target: content.Window.window   // attached Window: an Item's, not the Connections'
+                function onClosing(close) { if (root.busy) close.accepted = false }
             }
 
             FileDialog {

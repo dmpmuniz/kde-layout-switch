@@ -428,6 +428,8 @@ grep -q -- '--restore original' "$Q" && grep -q -- '--save-original' "$Q" || fai
 for o in '--export ' '--import ' '--layouts' '--order ' '--delete '; do grep -q -- "$o" "$Q" || fail "window: no $o"; done
 grep -q 'FileDialog.SaveFile' "$Q" && grep -q 'FileDialog.OpenFile' "$Q" || fail "window: native file dialogs"
 grep -q 'textFormat: Text.PlainText   // may hold file names' "$Q" || fail "window: status must be plain text"
+# closing the window kills the running script: the title bar's close waits too, like Exit and Esc
+grep -q 'target: content.Window.window' "$Q" && grep -q 'function onClosing(close) { if (root.busy) close.accepted = false }' "$Q" || fail "window closes during an action"
 # every text shown through tr() is translated, and every language has the same texts
 TR=plasmoid/contents/ui/translations.js
 grep -q 'import "translations.js" as Translations' "$Q" || fail "window: translations not imported"
